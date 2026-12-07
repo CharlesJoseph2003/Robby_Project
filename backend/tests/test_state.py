@@ -1,67 +1,5 @@
-import json
-import sqlite3
-
-import pytest
-
-from app.db import get_connection, init_db
 from app.state import compute_all_quote_states, parse_ts
-
-
-@pytest.fixture()
-def conn(tmp_path):
-    c = get_connection(tmp_path / "state_test.db")
-    init_db(c)
-    yield c
-    c.close()
-
-
-def insert_quote(
-    conn: sqlite3.Connection,
-    id,
-    created_at,
-    status="open",
-    last_contact_at=None,
-    customer_phone=None,
-):
-    conn.execute(
-        """
-        INSERT INTO quotes (
-            id, customer_name, customer_phone, tech_name, amount,
-            status, created_at, last_contact_at, raw_json, ingested_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            id,
-            "Test Customer",
-            customer_phone,
-            "Test Tech",
-            100,
-            status,
-            created_at,
-            last_contact_at,
-            "{}",
-            "2026-01-01T00:00:00Z",
-        ),
-    )
-    conn.commit()
-
-
-def insert_event(conn: sqlite3.Connection, event_id, type_, quote_id, timestamp, **extra):
-    raw = {
-        "event_id": event_id,
-        "type": type_,
-        "quote_id": quote_id,
-        "timestamp": timestamp,
-        **extra,
-    }
-    conn.execute(
-        """
-        INSERT INTO events (event_id, type, quote_id, timestamp, raw_json, ingested_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        (event_id, type_, quote_id, timestamp, json.dumps(raw), "2026-01-01T00:00:00Z"),
-    )
-    conn.commit()
+from tests.conftest import insert_event, insert_quote
 
 
 def state_for(conn, now_str, quote_id):
@@ -187,6 +125,53 @@ def test_customer_waiting_and_follow_up_classification(conn):
     s = state_for(conn, "2026-01-06T00:00:00Z", "Q-H")
     assert s["customer_waiting"] is True
     assert s["follow_ups_sent"] == 1
+    assert s["waiting_since"] == "2026-01-05T00:00:00Z"
+
+
+def test_waiting_since_is_the_first_reply_in_an_unanswered_streak(conn):
+    insert_quote(conn, "Q-WS", created_at="2026-01-01T00:00:00Z")
+    insert_event(conn, "e1", "customer_replied", "Q-WS", "2026-01-02T00:00:00Z")
+    # A second reply with no answer in between -- waiting_since must stay
+    # at the first one, not jump to this later one.
+    insert_event(conn, "e2", "customer_replied", "Q-WS", "2026-01-04T00:00:00Z")
+
+    s = state_for(conn, "2026-01-10T00:00:00Z", "Q-WS")
+    assert s["customer_waiting"] is True
+    assert s["waiting_since"] == "2026-01-02T00:00:00Z"
+
+
+def test_waiting_since_is_none_when_not_waiting(conn):
+    insert_quote(conn, "Q-WS2", created_at="2026-01-01T00:00:00Z")
+    s = state_for(conn, "2026-01-10T00:00:00Z", "Q-WS2")
+    assert s["customer_waiting"] is False
+    assert s["waiting_since"] is None
+
+
+def test_last_contact_at_after_an_unanswered_reply_counts_as_the_answer(conn):
+    # The customer's reply has no real message_sent answering it, but
+    # last_contact_at postdates the reply -- merged into the timeline as
+    # an outbound message, it must clear customer_waiting just like a
+    # real message would, not just sit off to the side.
+    insert_quote(
+        conn, "Q-T", created_at="2026-01-01T00:00:00Z", last_contact_at="2026-01-03T00:00:00Z"
+    )
+    insert_event(conn, "e1", "customer_replied", "Q-T", "2026-01-02T00:00:00Z")
+
+    s = state_for(conn, "2026-01-10T00:00:00Z", "Q-T")
+    assert s["customer_waiting"] is False
+    assert s["last_contact_at"] == "2026-01-03T00:00:00Z"
+    assert s["follow_ups_sent"] == 0
+
+
+def test_last_contact_at_before_a_reply_does_not_answer_it(conn):
+    insert_quote(
+        conn, "Q-U", created_at="2026-01-01T00:00:00Z", last_contact_at="2026-01-01T00:00:00Z"
+    )
+    insert_event(conn, "e1", "customer_replied", "Q-U", "2026-01-02T00:00:00Z")
+
+    s = state_for(conn, "2026-01-10T00:00:00Z", "Q-U")
+    assert s["customer_waiting"] is True
+    assert s["follow_ups_sent"] == 1  # the seed contact itself, unanswered-at-the-time
 
 
 def test_last_contact_at_counts_as_follow_up_unless_exact_match(conn):

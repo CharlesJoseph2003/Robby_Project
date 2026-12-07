@@ -61,14 +61,18 @@ message at that same instant. Per quote:
   `dismissed` or `accepted` (these statuses aren't tied to an
   event/timestamp in this data, so they aren't time-gated).
 - `quote_sent_at` — earliest `quote_sent` event, else `created_at`.
-- `last_contact_at` — the later of the latest outbound `message_sent` and
-  the quote's `last_contact_at` field, each only if at/before `now`.
+- The quote's `last_contact_at` field is merged into the timeline walk as
+  an outbound message at its own timestamp (only if at/before `now`),
+  unless a real outbound `message_sent` is already there at that exact
+  instant — so it can answer a pending reply just like a real message
+  would, not just sit outside the walk.
+- `last_contact_at` (the computed field) — the latest outbound message in
+  that merged timeline.
 - `customer_waiting` — the customer's latest reply hasn't been answered
   by an outbound message yet (we're the ones being waited on).
-- `follow_ups_sent` — outbound messages that weren't answering a pending
-  reply (one sent while a reply is unanswered counts as the reply, not a
-  follow-up); the `last_contact_at` field counts as one extra follow-up
-  unless it exactly matches an outbound message's timestamp.
+- `follow_ups_sent` — outbound messages in the merged timeline that
+  weren't answering a pending reply (one sent while a reply is unanswered
+  counts as the reply, not a follow-up).
 - `views_since_last_contact`, `last_view_at`, `never_opened` — from
   `quote_viewed` events.
 - `phone_last_message_at` — latest message (either direction), or a
@@ -77,6 +81,53 @@ message at that same instant. Per quote:
 
 ```bash
 curl "http://localhost:8000/quotes/state?now=2026-08-16T00:00:00Z"
+```
+
+## Follow-up policy
+
+`GET /quotes/followups?now=<ISO8601>` (`now` optional, same default) returns
+three lists, per the Robby Follow-Up Rules PRD:
+
+- `follow_ups` — the ranked, drafted follow-ups, with the reason.
+- `needs_a_person` — quotes where the customer is waiting on an unanswered
+  reply, longest-waiting first (by `waiting_since`). Entries carry a
+  `note`, null except for a closed quote whose reply came after it
+  closed (`"quote closed"` — see below).
+- `not_eligible` — everything else, with why.
+
+The PRD's numbers (`cooldown_hours`, `max_follow_ups`,
+`big_quote_threshold`, `big_quote_quiet_days`) live in their own object,
+`PolicySettings` in `app/config.py` (`policy_settings`), separate from the
+general app settings.
+
+For each quote, conditions are checked in order and the first failure wins:
+
+1. not closed → else `closed status`, **unless** the customer's
+   unanswered reply came after the quote closed, which still routes to
+   `needs_a_person` marked `note: "quote closed"`. This is only knowable
+   when it closed via a `quote_accepted` event (which has a timestamp,
+   `closed_at`, to compare the reply against) — a reply from before it
+   closed, or a close via the status field alone (no event, so no
+   `closed_at`), stays `not_eligible`.
+2. status known → else `unknown status`
+3. created at or before `now` → else `not created yet`
+4. customer isn't waiting on us → else goes to `needs_a_person` instead of
+   `not_eligible`
+5. nobody has messaged that phone within the cooldown window → else
+   `contacted in the last 48 hours`
+6. fewer than `max_follow_ups` already sent → else `3 follow ups sent`
+7. there is a reason, checked in this order (first match wins): `viewed`
+   (views since last contact, or since sent if never contacted),
+   `big_quote_gone_quiet` (amount ≥ `big_quote_threshold` and quiet for
+   ≥ `big_quote_quiet_days`), `never_opened` (no views ever) → else
+   `no reason today`
+8. it's the top-ranked quote for its phone, among quotes passing 1-7 —
+   biggest amount first, then most views since last contact, ties broken
+   by earliest `quote_sent_at` then `quote_id` → else `another quote for
+   this customer goes first`
+
+```bash
+curl "http://localhost:8000/quotes/followups?now=2026-08-16T00:00:00Z"
 ```
 
 ## Tests
