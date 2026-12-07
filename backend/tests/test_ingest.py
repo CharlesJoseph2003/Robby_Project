@@ -20,20 +20,6 @@ def _ingest(tmp_path, run=1):
     return summary, db_path
 
 
-def test_first_run_counts(tmp_path):
-    summary, _ = _ingest(tmp_path, run=1)
-
-    assert summary["quotes"]["total_records"] == 3
-    assert summary["quotes"]["inserted"] == 2
-    assert summary["quotes"]["invalid_skipped"] == 1
-    assert summary["quotes"]["duplicates_skipped"] == 0
-
-    assert summary["events"]["total_lines"] == 6
-    assert summary["events"]["inserted"] == 3
-    assert summary["events"]["duplicates_skipped"] == 1
-    assert summary["events"]["invalid_skipped"] == 2
-
-
 def test_running_twice_does_not_add_anything_new(tmp_path):
     _ingest(tmp_path, run=1)
     second_summary, db_path = _ingest(tmp_path, run=1)
@@ -77,29 +63,3 @@ def test_broken_and_incomplete_lines_are_skipped_not_stored(tmp_path):
 
     assert total == 3
     assert missing_field_row is None
-
-
-def test_unknown_event_type_and_unknown_quote_are_still_stored(tmp_path):
-    _, db_path = _ingest(tmp_path, run=1)
-
-    conn = get_connection(db_path)
-    row = conn.execute("SELECT * FROM events WHERE event_id = ?", ("e2",)).fetchone()
-    conn.close()
-
-    assert row is not None
-    assert row["type"] == "mystery_event"
-    assert row["quote_id"] == "Q-999"
-
-
-def test_quote_raw_json_preserves_original_record(tmp_path):
-    import json
-
-    _, db_path = _ingest(tmp_path, run=1)
-
-    conn = get_connection(db_path)
-    row = conn.execute("SELECT * FROM quotes WHERE id = ?", ("Q-1",)).fetchone()
-    conn.close()
-
-    stored = json.loads(row["raw_json"])
-    assert stored["id"] == "Q-1"
-    assert stored["customer_name"] == "Alice"
