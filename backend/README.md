@@ -204,9 +204,12 @@ curl "http://localhost:8000/outbox?status=draft"
 
 ### Sending
 
-`POST /outbox/{id}/send` — only a message in `approved` status can be
-sent (`409` otherwise, `404` for an unknown id); nothing is changed on
-either error.
+`POST /outbox/{id}/send?now=<ISO8601>` (`now` optional, same default as
+every other endpoint that takes it — used for the event timestamp, the
+sent.jsonl record, and the eligibility re-check below, not a hardcoded
+real-clock read) — only a message in `approved` status can be sent
+(`409` otherwise, `404` for an unknown id); nothing is changed on either
+error.
 
 1. **Claims it atomically**: `UPDATE ... WHERE status = 'approved'`
    flips it to the transient `sending` status. Only the request that

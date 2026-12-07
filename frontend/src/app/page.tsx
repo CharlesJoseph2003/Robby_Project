@@ -1,69 +1,70 @@
-import Image from "next/image";
+"use client";
+
+import { useState } from "react";
+import NowBar from "@/components/NowBar";
+import QuotesPanel from "@/components/QuotesPanel";
+import FollowupsPanel from "@/components/FollowupsPanel";
+import OutboxPanel from "@/components/OutboxPanel";
+
+type Tab = "followups" | "quotes" | "outbox";
 
 export default function Home() {
+  const [now, setNow] = useState("2026-08-16T00:00:00Z");
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [tab, setTab] = useState<Tab>("followups");
+
+  function bumpRefresh() {
+    setRefreshKey((k) => k + 1);
+  }
+
+  const tabs: Array<{ id: Tab; label: string }> = [
+    { id: "followups", label: "Follow-ups" },
+    { id: "quotes", label: "Quote state" },
+    { id: "outbox", label: "Outbox" },
+  ];
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 bg-zinc-50 px-6 py-8 dark:bg-black">
+      <header>
+        <h1 className="text-2xl font-semibold">Robby Follow-Up Engine</h1>
+        <p className="text-sm text-zinc-500">
+          Load the data, see who&apos;s due a follow-up, draft messages in the tech&apos;s
+          voice, review and approve or stop each one, then send — nothing goes out without a
+          person&apos;s approval.
+        </p>
+      </header>
+
+      <NowBar now={now} onNowChange={setNow} onChanged={bumpRefresh} />
+
+      <nav className="flex gap-1 border-b border-zinc-200 dark:border-zinc-800">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id)}
+            className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${
+              tab === t.id
+                ? "border-zinc-900 text-zinc-900 dark:border-zinc-100 dark:text-zinc-100"
+                : "border-transparent text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
+            }`}
           >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+            {t.label}
+          </button>
+        ))}
+      </nav>
+
+      {tab === "followups" && (
+        <FollowupsPanel key={`${now}:${refreshKey}`} now={now} />
+      )}
+      {tab === "quotes" && <QuotesPanel key={`${now}:${refreshKey}`} now={now} />}
+      {tab === "outbox" && (
+        <OutboxPanel key={`${now}:${refreshKey}`} now={now} onChanged={bumpRefresh} />
+      )}
+
+      <footer className="mt-4 text-xs text-zinc-400">
+        After a message is sent, its message_sent event feeds back into the next run: advance
+        &quot;Now&quot; past the cooldown window and re-check Follow-ups / Quote state — the
+        contact and follow-up count will reflect it.
+      </footer>
     </div>
   );
 }

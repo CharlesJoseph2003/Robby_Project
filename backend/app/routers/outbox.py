@@ -19,6 +19,8 @@ from app.state import resolve_now, to_iso
 
 router = APIRouter(prefix="/outbox", tags=["outbox"])
 
+_NOW_DESCRIPTION = "ISO8601 timestamp to evaluate/act as of; defaults to the current time"
+
 
 class ApproveRequest(BaseModel):
     message_text: Optional[str] = None
@@ -85,14 +87,24 @@ def approve(message_id: str, body: Optional[ApproveRequest] = None):
 
 
 @router.post("/{message_id}/send")
-def send(message_id: str):
+def send(message_id: str, now: Optional[str] = Query(None, description=_NOW_DESCRIPTION)):
     """Send an approved message: claims it atomically (so a double click
     or a race sends it once), re-checks it's still eligible, and either
     sends it (recording a message_sent event + a sent.jsonl line) or
-    blocks it with why. Only a message in 'approved' status can be sent."""
+    blocks it with why. Only a message in 'approved' status can be sent.
+
+    `now` is used for the message_sent event's timestamp, the sent.jsonl
+    record, and the eligibility re-check -- same as every other endpoint
+    that takes it; it defaults to the current time, not a hardcoded
+    "real" clock read elsewhere in the handler."""
+    try:
+        now_dt = resolve_now(now)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid 'now' timestamp; expected ISO8601")
+
     conn = get_connection()
     try:
-        row = send_message(conn, message_id, datetime.now(timezone.utc))
+        row = send_message(conn, message_id, now_dt)
     except OutboxMessageNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except OutboxMessageNotApproved as exc:
