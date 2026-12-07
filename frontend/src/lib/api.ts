@@ -82,3 +82,15 @@ export function sendDraft(id: string, now?: string): Promise<OutboxMessage> {
     method: "POST",
   });
 }
+
+/** Approve then immediately send, as one reviewer action. If approval
+ * succeeds but the send itself errors (not just comes back "blocked" --
+ * an actual thrown error), the message is left "approved" for a retry. */
+export async function approveAndSend(
+  id: string,
+  now?: string,
+  messageText?: string
+): Promise<OutboxMessage> {
+  await approveDraft(id, messageText);
+  return sendDraft(id, now);
+}

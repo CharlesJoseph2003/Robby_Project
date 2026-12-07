@@ -1,70 +1,104 @@
 "use client";
 
-import { useState } from "react";
-import NowBar from "@/components/NowBar";
-import QuotesPanel from "@/components/QuotesPanel";
-import FollowupsPanel from "@/components/FollowupsPanel";
-import OutboxPanel from "@/components/OutboxPanel";
+import { useEffect, useState } from "react";
+import NowRunBar from "@/components/NowRunBar";
+import DraftsColumn from "@/components/DraftsColumn";
+import SidePanel from "@/components/SidePanel";
+import DetailsSection from "@/components/DetailsSection";
+import {
+  ApiError,
+  generateDrafts,
+  getFollowups,
+  getQuotesState,
+  listOutbox,
+  runIngest,
+} from "@/lib/api";
+import { buildDraftCards, buildHistory } from "@/lib/enrich";
+import { utcIsoToZonedInputValue } from "@/lib/timezone";
+import type { FollowupsResponse, OutboxMessage, QuoteState } from "@/lib/types";
 
-type Tab = "followups" | "quotes" | "outbox";
+const DEFAULT_NOW_UTC = "2026-08-16T00:00:00Z";
 
 export default function Home() {
-  const [now, setNow] = useState("2026-08-16T00:00:00Z");
-  const [refreshKey, setRefreshKey] = useState(0);
-  const [tab, setTab] = useState<Tab>("followups");
+  const [nowUtc, setNowUtc] = useState<string | undefined>(DEFAULT_NOW_UTC);
+  const [followups, setFollowups] = useState<FollowupsResponse | null>(null);
+  const [outbox, setOutbox] = useState<OutboxMessage[]>([]);
+  const [quotes, setQuotes] = useState<QuoteState[]>([]);
+  const [running, setRunning] = useState(false);
+  const [summary, setSummary] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  function bumpRefresh() {
-    setRefreshKey((k) => k + 1);
+  async function refetchAll(now: string | undefined) {
+    const [fu, ob, qs] = await Promise.all([getFollowups(now), listOutbox(), getQuotesState(now)]);
+    setFollowups(fu);
+    setOutbox(ob.messages);
+    setQuotes(qs.quotes);
   }
 
-  const tabs: Array<{ id: Tab; label: string }> = [
-    { id: "followups", label: "Follow-ups" },
-    { id: "quotes", label: "Quote state" },
-    { id: "outbox", label: "Outbox" },
-  ];
+  async function handleRun(now: string | undefined) {
+    setNowUtc(now);
+    setRunning(true);
+    setError(null);
+    try {
+      const ingest = await runIngest();
+      const drafts = await generateDrafts(now);
+      await refetchAll(now);
+      setSummary(
+        `Loaded ${ingest.quotes.inserted + ingest.events.inserted} new record` +
+          `${ingest.quotes.inserted + ingest.events.inserted === 1 ? "" : "s"} · ` +
+          `${drafts.drafts_created} new draft${drafts.drafts_created === 1 ? "" : "s"}` +
+          (drafts.drafts_cancelled > 0 ? `, ${drafts.drafts_cancelled} cancelled` : "")
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Run failed");
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  async function handleChanged() {
+    try {
+      await refetchAll(nowUtc);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to refresh");
+    }
+  }
+
+  useEffect(() => {
+    // Seed the page with data on first load -- same action as the Run
+    // button, just fired once automatically.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    handleRun(DEFAULT_NOW_UTC);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const draftCards = followups ? buildDraftCards(outbox, followups.follow_ups, quotes) : [];
+  const history = buildHistory(outbox);
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 bg-zinc-50 px-6 py-8 dark:bg-black">
       <header>
         <h1 className="text-2xl font-semibold">Robby Follow-Up Engine</h1>
         <p className="text-sm text-zinc-500">
-          Load the data, see who&apos;s due a follow-up, draft messages in the tech&apos;s
-          voice, review and approve or stop each one, then send — nothing goes out without a
+          Review, approve or stop, and send quote follow-ups — nothing goes out without a
           person&apos;s approval.
         </p>
       </header>
 
-      <NowBar now={now} onNowChange={setNow} onChanged={bumpRefresh} />
+      <NowRunBar
+        defaultLocal={utcIsoToZonedInputValue(DEFAULT_NOW_UTC)}
+        onRun={handleRun}
+        running={running}
+        summary={summary}
+        error={error}
+      />
 
-      <nav className="flex gap-1 border-b border-zinc-200 dark:border-zinc-800">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setTab(t.id)}
-            className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${
-              tab === t.id
-                ? "border-zinc-900 text-zinc-900 dark:border-zinc-100 dark:text-zinc-100"
-                : "border-transparent text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </nav>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[2fr_1fr]">
+        <DraftsColumn drafts={draftCards} nowUtc={nowUtc} onChanged={handleChanged} />
+        <SidePanel needsAPerson={followups?.needs_a_person ?? []} history={history} />
+      </div>
 
-      {tab === "followups" && (
-        <FollowupsPanel key={`${now}:${refreshKey}`} now={now} />
-      )}
-      {tab === "quotes" && <QuotesPanel key={`${now}:${refreshKey}`} now={now} />}
-      {tab === "outbox" && (
-        <OutboxPanel key={`${now}:${refreshKey}`} now={now} onChanged={bumpRefresh} />
-      )}
-
-      <footer className="mt-4 text-xs text-zinc-400">
-        After a message is sent, its message_sent event feeds back into the next run: advance
-        &quot;Now&quot; past the cooldown window and re-check Follow-ups / Quote state — the
-        contact and follow-up count will reflect it.
-      </footer>
+      <DetailsSection notEligible={followups?.not_eligible ?? []} quotes={quotes} />
     </div>
   );
 }
