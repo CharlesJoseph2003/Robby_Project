@@ -1,11 +1,11 @@
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
 from app.db import get_connection
 from app.policy import evaluate_quotes
-from app.state import compute_all_quote_states, parse_ts, to_iso
+from app.state import compute_all_quote_states, resolve_now, to_iso
 
 router = APIRouter(prefix="/quotes", tags=["quotes"])
 
@@ -13,12 +13,10 @@ _NOW_DESCRIPTION = "ISO8601 timestamp to evaluate as of; defaults to the current
 
 
 def _resolve_now(now: Optional[str]) -> datetime:
-    if now is None:
-        return datetime.now(timezone.utc)
-    now_dt = parse_ts(now)
-    if now_dt is None:
+    try:
+        return resolve_now(now)
+    except ValueError:
         raise HTTPException(status_code=400, detail="Invalid 'now' timestamp; expected ISO8601")
-    return now_dt
 
 
 @router.get("/state")

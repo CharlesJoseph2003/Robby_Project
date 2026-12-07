@@ -2,11 +2,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.routers import ingest, quotes
+from app.routers import ingest, outbox, quotes
 
 app = FastAPI(title=settings.app_name)
 app.include_router(ingest.router)
 app.include_router(quotes.router)
+app.include_router(outbox.router)
 
 app.add_middleware(
     CORSMiddleware,

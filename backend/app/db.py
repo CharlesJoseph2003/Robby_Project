@@ -29,6 +29,22 @@ CREATE TABLE IF NOT EXISTS events (
 
 CREATE INDEX IF NOT EXISTS idx_events_quote_id ON events (quote_id);
 CREATE INDEX IF NOT EXISTS idx_events_type ON events (type);
+
+CREATE TABLE IF NOT EXISTS outbox (
+    id TEXT PRIMARY KEY,
+    quote_id TEXT NOT NULL,
+    customer_name TEXT,
+    customer_phone TEXT,
+    tech_name TEXT,
+    reason TEXT,
+    follow_up_number INTEGER,
+    message_text TEXT,
+    status TEXT NOT NULL DEFAULT 'draft'
+        CHECK (status IN ('draft', 'approved', 'stopped', 'cancelled', 'sent', 'blocked')),
+    status_note TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 

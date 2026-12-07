@@ -79,6 +79,18 @@ def to_iso(dt: Optional[datetime]) -> Optional[str]:
     return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def resolve_now(now_str: Optional[str]) -> datetime:
+    """Parse an optional ISO8601 'now' override, defaulting to the current
+    time. Raises ValueError if given but unparsable -- callers that need an
+    HTTP error translate that themselves."""
+    if now_str is None:
+        return datetime.now(timezone.utc)
+    parsed = parse_ts(now_str)
+    if parsed is None:
+        raise ValueError(f"invalid 'now' timestamp: {now_str!r}")
+    return parsed
+
+
 def _is_outbound(raw_event: dict) -> bool:
     # Missing direction is treated as outbound, "just to be safe".
     return raw_event.get("direction", "outbound") != "inbound"

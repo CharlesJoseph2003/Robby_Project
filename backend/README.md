@@ -137,6 +137,71 @@ response (not just inside `reason` text) is a whole-dollar integer.
 curl "http://localhost:8000/quotes/followups?now=2026-08-16T00:00:00Z"
 ```
 
+## Outbox
+
+`outbox` (schema in `app/db.py`) holds one row per drafted/sent follow-up
+message: id, quote_id, customer_name, customer_phone, tech_name, reason,
+follow_up_number, message_text, status (`draft`/`approved`/`stopped`/
+`cancelled`/`sent`/`blocked`, enforced by a CHECK constraint),
+status_note, created_at, updated_at.
+
+The id is `<quote_id>:after:<last_contact_at>` (or `:after:none` if never
+contacted) — built by `make_outbox_id` in `app/outbox.py` — and is the
+table's primary key, so a message tied to the same quote and the same
+contact moment can only ever exist once; inserting it again (via
+`INSERT OR IGNORE`) just no-ops.
+
+### Drafting
+
+`POST /outbox/drafts?now=<ISO8601>` (`now` optional, same default):
+
+1. **Cancels stale drafts first.** Any row still in `draft` status whose
+   quote is no longer on the current `follow_ups` list gets
+   `status = 'cancelled'` and `status_note` set to why — the policy's
+   `not_eligible_reason` (e.g. `"closed status"`, `"contacted in the
+   last 48 hours"`, `"another quote for this customer goes first"`), or
+   `"customer waiting"` (or its `note`) if it moved to `needs_a_person`.
+   Only rows still in `draft` are touched — once approved, stopped, or
+   sent, a quote falling off the list never changes that row.
+2. **Then drafts.** For each quote still on the `follow_ups` list,
+   inserts a `draft` row via `make_outbox_id` + `build_message` (the
+   template for its reason and follow-up number). A quote whose id
+   already exists is left untouched — safe to call repeatedly, and a
+   later call after a new contact happens naturally gets a new id (new
+   follow-up number) rather than colliding with the earlier draft.
+
+```json
+{"now": "...", "follow_ups_considered": 21, "drafts_created": 21, "drafts_already_existed": 0, "drafts_cancelled": 0}
+```
+
+```bash
+curl -X POST "http://localhost:8000/outbox/drafts?now=2026-08-16T00:00:00Z"
+```
+
+### Reviewing: approve, stop, list
+
+Message ids contain colons (`Q-1012:after:2026-08-07T01:00:00Z`) — that's
+fine unencoded in a URL path segment, no special routing needed.
+
+- `POST /outbox/{id}/approve` — marks it `approved`. Pass a JSON body
+  `{"message_text": "..."}` to use the reviewer's own wording instead of
+  the template; omit the body (or the field) to keep the template text.
+- `POST /outbox/{id}/stop` — marks it `stopped`. It will never be sent,
+  and since the id is already taken, a later `/outbox/drafts` run can't
+  recreate it.
+- Both: only a message still in `draft` status can be approved or
+  stopped — anything else returns `409` (unknown id returns `404`) and
+  changes nothing.
+- `GET /outbox` — every message; `?status=draft` (or any other valid
+  status) filters. Returns `{"count": ..., "messages": [...]}`.
+
+```bash
+curl -X POST "http://localhost:8000/outbox/Q-1012:after:2026-08-07T01:00:00Z/approve" \
+  -H "Content-Type: application/json" -d '{"message_text": "custom wording"}'
+curl -X POST "http://localhost:8000/outbox/Q-1000:after:none/stop"
+curl "http://localhost:8000/outbox?status=draft"
+```
+
 ## Tests
 
 ```bash
