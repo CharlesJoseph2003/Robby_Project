@@ -19,9 +19,9 @@ in order and the first failure wins:
 7. there is a reason (checked in this order, first match wins):
      - viewed: views since last contact (or since sent, if never
        contacted)
+     - never opened: no views at all, ever
      - big quote gone quiet: amount >= big_quote_threshold and it's been
        quiet (no contact) for >= big_quote_quiet_days
-     - never opened: no views at all, ever
 8. it's the top-ranked quote for its phone, among quotes that passed
    1-7 -- biggest amount first, then most views since last contact
    (ties broken deterministically by earliest quote_sent_at, then
@@ -39,6 +39,7 @@ import sqlite3
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from app.config import policy_settings
 from app.state import compute_all_quote_states, parse_ts
@@ -48,14 +49,16 @@ REASON_BIG_QUOTE_QUIET = "big_quote_gone_quiet"
 REASON_NEVER_OPENED = "never_opened"
 
 _MAX_SORT_DATETIME = datetime.max.replace(tzinfo=timezone.utc)
+_DISPLAY_TZ = ZoneInfo("America/New_York")
 
 
 def _fmt_date(dt: datetime) -> str:
-    return f"{dt.strftime('%b')} {dt.day}"
+    local = dt.astimezone(_DISPLAY_TZ)
+    return f"{local.strftime('%b')} {local.day}"
 
 
 def _fmt_amount(amount) -> str:
-    return f"${(amount or 0):,.0f}"
+    return f"${round(amount or 0):,}"
 
 
 def _pluralize(n: int, noun: str) -> str:
@@ -66,6 +69,9 @@ def determine_reason(state: dict, now: datetime) -> Optional[str]:
     if (state.get("views_since_last_contact") or 0) > 0:
         return REASON_VIEWED
 
+    if state.get("never_opened"):
+        return REASON_NEVER_OPENED
+
     amount = state.get("amount") or 0
     if amount >= policy_settings.big_quote_threshold:
         reference = parse_ts(state.get("last_contact_at")) or parse_ts(state.get("quote_sent_at"))
@@ -73,9 +79,6 @@ def determine_reason(state: dict, now: datetime) -> Optional[str]:
             days=policy_settings.big_quote_quiet_days
         ):
             return REASON_BIG_QUOTE_QUIET
-
-    if state.get("never_opened"):
-        return REASON_NEVER_OPENED
 
     return None
 
@@ -117,7 +120,7 @@ def _summary_entry(state: dict) -> dict:
         "customer_name": state.get("customer_name"),
         "customer_phone": state.get("customer_phone"),
         "tech_name": state.get("tech_name"),
-        "amount": state.get("amount"),
+        "amount": round(state.get("amount") or 0),
     }
 
 

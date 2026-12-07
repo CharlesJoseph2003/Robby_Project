@@ -118,13 +118,20 @@ For each quote, conditions are checked in order and the first failure wins:
 6. fewer than `max_follow_ups` already sent → else `3 follow ups sent`
 7. there is a reason, checked in this order (first match wins): `viewed`
    (views since last contact, or since sent if never contacted),
-   `big_quote_gone_quiet` (amount ≥ `big_quote_threshold` and quiet for
-   ≥ `big_quote_quiet_days`), `never_opened` (no views ever) → else
-   `no reason today`
+   `never_opened` (no views ever — gets the "did it come through" message
+   with the quote link), `big_quote_gone_quiet` (amount ≥
+   `big_quote_threshold` and quiet for ≥ `big_quote_quiet_days`; only
+   reachable by a quote that *was* viewed before, just not recently) →
+   else `no reason today`
 8. it's the top-ranked quote for its phone, among quotes passing 1-7 —
    biggest amount first, then most views since last contact, ties broken
    by earliest `quote_sent_at` then `quote_id` → else `another quote for
    this customer goes first`
+
+Dates inside `reason` text (e.g. "Aug 6") are shown in America/New_York
+time, converted from the stored UTC timestamps — a midnight-UTC event can
+display as the previous evening's date. `amount` everywhere in the
+response (not just inside `reason` text) is a whole-dollar integer.
 
 ```bash
 curl "http://localhost:8000/quotes/followups?now=2026-08-16T00:00:00Z"

@@ -147,8 +147,8 @@ def test_no_reason_today_is_ineligible(conn):
 
 def test_reason_viewed(conn):
     insert_quote(conn, "Q-8", created_at="2026-01-01T00:00:00Z", amount=1000)
-    insert_event(conn, "e1", "message_sent", "Q-8", "2026-01-05T00:00:00Z")
-    insert_event(conn, "e2", "quote_viewed", "Q-8", "2026-01-06T00:00:00Z")
+    insert_event(conn, "e1", "message_sent", "Q-8", "2026-01-05T18:00:00Z")
+    insert_event(conn, "e2", "quote_viewed", "Q-8", "2026-01-06T18:00:00Z")
     result = run(conn, "2026-01-10T00:00:00Z")
     f = follow_up_for(result, "Q-8")
     assert f["reason_code"] == "viewed"
@@ -157,34 +157,50 @@ def test_reason_viewed(conn):
 
 def test_reason_big_quote_gone_quiet(conn):
     insert_quote(conn, "Q-9", created_at="2026-01-01T00:00:00Z", amount=18000)
-    insert_event(conn, "e1", "message_sent", "Q-9", "2026-01-03T00:00:00Z")
-    result = run(conn, "2026-01-10T00:00:00Z")  # 7 days since last contact
+    # Viewed once, before contact -> not never_opened, but no views since
+    # contact either, so it falls through past "viewed" and "never opened"
+    # to the big-quote-quiet check.
+    insert_event(conn, "e1", "quote_viewed", "Q-9", "2026-01-01T18:00:00Z")
+    insert_event(conn, "e2", "message_sent", "Q-9", "2026-01-03T18:00:00Z")
+    result = run(conn, "2026-01-10T18:00:00Z")  # 7 days since last contact
     f = follow_up_for(result, "Q-9")
     assert f["reason_code"] == "big_quote_gone_quiet"
     assert f["reason"] == "$18,000 quote, no contact in 7 days"
 
 
 def test_reason_never_opened(conn):
-    insert_quote(conn, "Q-10", created_at="2026-08-02T00:00:00Z", amount=1000)
-    result = run(conn, "2026-08-03T00:00:00Z")
+    insert_quote(conn, "Q-10", created_at="2026-08-02T18:00:00Z", amount=1000)
+    result = run(conn, "2026-08-03T18:00:00Z")
     f = follow_up_for(result, "Q-10")
     assert f["reason_code"] == "never_opened"
     assert f["reason"] == "Never opened since it was sent on Aug 2"
 
 
-def test_viewed_takes_priority_over_big_quote_gone_quiet(conn):
+def test_reason_date_is_shown_in_america_new_york_time(conn):
+    # Midnight UTC on Aug 2 is 8pm the previous evening in New York (EDT,
+    # UTC-4 in August) -> the displayed date must roll back to Aug 1.
+    insert_quote(conn, "Q-TZ", created_at="2026-08-02T00:00:00Z", amount=1000)
+    result = run(conn, "2026-08-03T00:00:00Z")
+    f = follow_up_for(result, "Q-TZ")
+    assert f["reason_code"] == "never_opened"
+    assert f["reason"] == "Never opened since it was sent on Aug 1"
+
+
+def test_viewed_takes_priority_over_never_opened_and_big_quote(conn):
     insert_quote(conn, "Q-11", created_at="2026-01-01T00:00:00Z", amount=18000)
-    insert_event(conn, "e1", "message_sent", "Q-11", "2026-01-03T00:00:00Z")
-    insert_event(conn, "e2", "quote_viewed", "Q-11", "2026-01-09T00:00:00Z")
+    insert_event(conn, "e1", "message_sent", "Q-11", "2026-01-03T18:00:00Z")
+    insert_event(conn, "e2", "quote_viewed", "Q-11", "2026-01-09T18:00:00Z")
     result = run(conn, "2026-01-10T00:00:00Z")
     assert follow_up_for(result, "Q-11")["reason_code"] == "viewed"
 
 
-def test_big_quote_gone_quiet_takes_priority_over_never_opened(conn):
+def test_never_opened_takes_priority_over_big_quote_gone_quiet(conn):
     insert_quote(conn, "Q-12", created_at="2026-01-01T00:00:00Z", amount=18000)
-    # Never viewed, never contacted -> quiet since quote_sent (created_at fallback).
+    # Never viewed, never contacted, and quiet well past the big-quote
+    # threshold -- never_opened must still win now that it's checked
+    # before big_quote_gone_quiet.
     result = run(conn, "2026-01-10T00:00:00Z")
-    assert follow_up_for(result, "Q-12")["reason_code"] == "big_quote_gone_quiet"
+    assert follow_up_for(result, "Q-12")["reason_code"] == "never_opened"
 
 
 # --- Ranking / top-per-phone --------------------------------------------
@@ -258,3 +274,11 @@ def test_follow_up_entry_has_the_requested_fields(conn):
     assert f["tech_name"] == "Ridge"
     assert f["amount"] == 1500
     assert isinstance(f["reason"], str) and f["reason"]
+
+
+def test_amount_is_shown_as_whole_dollars(conn):
+    insert_quote(conn, "Q-15", created_at="2026-01-01T00:00:00Z", amount=1234.6)
+    result = run(conn, "2026-01-10T00:00:00Z")
+    f = follow_up_for(result, "Q-15")
+    assert f["amount"] == 1235
+    assert isinstance(f["amount"], int)
