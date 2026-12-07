@@ -21,7 +21,7 @@ from app.policy import evaluate_quotes
 from app.state import compute_all_quote_states, to_iso
 from app.templates import build_message
 
-OUTBOX_STATUSES = {"draft", "approved", "stopped", "cancelled", "sent", "blocked"}
+OUTBOX_STATUSES = {"draft", "approved", "sending", "stopped", "cancelled", "sent", "blocked"}
 
 
 class OutboxMessageNotFound(Exception):
@@ -43,7 +43,7 @@ def make_outbox_id(quote_id: str, last_contact_at: Optional[str]) -> str:
     return f"{quote_id}:after:{last_contact_at or 'none'}"
 
 
-def _get_row(conn: sqlite3.Connection, message_id: str) -> Optional[sqlite3.Row]:
+def get_outbox_row(conn: sqlite3.Connection, message_id: str) -> Optional[sqlite3.Row]:
     return conn.execute("SELECT * FROM outbox WHERE id = ?", (message_id,)).fetchone()
 
 
@@ -55,7 +55,7 @@ def approve_draft(
 ) -> dict:
     """Approve a draft, optionally replacing its template text with the
     reviewer's own wording. Only a 'draft' message can be approved."""
-    row = _get_row(conn, message_id)
+    row = get_outbox_row(conn, message_id)
     if row is None:
         raise OutboxMessageNotFound(message_id)
     if row["status"] != "draft":
@@ -67,14 +67,14 @@ def approve_draft(
         (final_text, to_iso(now), message_id),
     )
     conn.commit()
-    return dict(_get_row(conn, message_id))
+    return dict(get_outbox_row(conn, message_id))
 
 
 def stop_draft(conn: sqlite3.Connection, message_id: str, now: datetime) -> dict:
     """Stop a draft -- it will never be sent, and generate_drafts will
     never recreate it (same id, already taken). Only a 'draft' message
     can be stopped."""
-    row = _get_row(conn, message_id)
+    row = get_outbox_row(conn, message_id)
     if row is None:
         raise OutboxMessageNotFound(message_id)
     if row["status"] != "draft":
@@ -85,7 +85,7 @@ def stop_draft(conn: sqlite3.Connection, message_id: str, now: datetime) -> dict
         (to_iso(now), message_id),
     )
     conn.commit()
-    return dict(_get_row(conn, message_id))
+    return dict(get_outbox_row(conn, message_id))
 
 
 def list_outbox(conn: sqlite3.Connection, status: Optional[str] = None) -> list[dict]:

@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     db_path: Path = BACKEND_DIR / "data" / "app.db"
     quotes_file: Path = PROJECT_ROOT / "quotes.json"
     events_file: Path = PROJECT_ROOT / "events.jsonl"
+    sent_file: Path = PROJECT_ROOT / "sent.jsonl"
 
 
 @dataclass(frozen=True)

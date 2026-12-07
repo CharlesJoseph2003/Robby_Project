@@ -202,6 +202,35 @@ curl -X POST "http://localhost:8000/outbox/Q-1000:after:none/stop"
 curl "http://localhost:8000/outbox?status=draft"
 ```
 
+### Sending
+
+`POST /outbox/{id}/send` — only a message in `approved` status can be
+sent (`409` otherwise, `404` for an unknown id); nothing is changed on
+either error.
+
+1. **Claims it atomically**: `UPDATE ... WHERE status = 'approved'`
+   flips it to the transient `sending` status. Only the request that
+   actually changes a row (`rowcount == 1`) proceeds — a second click,
+   or a concurrent request, finds it no longer `approved` and errors
+   out instead of sending twice.
+2. **Re-checks the live state** at the moment of sending, in order:
+   quote still open, customer not waiting on us, phone not messaged
+   within the cooldown window, fewer than `max_follow_ups` already
+   sent. The first failure marks it `blocked` with that reason (e.g.
+   `"quote accepted after approval"`, `"customer replied after
+   approval"`, `"phone contacted after approval"`, `"follow-up limit
+   reached after approval"`) and nothing is sent.
+3. **Otherwise**: appends a record to `sent.jsonl` (at the repo root,
+   alongside `quotes.json`/`events.jsonl`), inserts a `message_sent`
+   event directly into the `events` table (so the next engine run sees
+   the contact without needing to touch the seed file), and marks it
+   `sent`. The quote's `last_contact_at` field is deliberately left
+   alone — the new event is what the state layer needs.
+
+```bash
+curl -X POST "http://localhost:8000/outbox/Q-1012:after:2026-08-07T01:00:00Z/send"
+```
+
 ## Tests
 
 ```bash

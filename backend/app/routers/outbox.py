@@ -14,6 +14,7 @@ from app.outbox import (
     list_outbox,
     stop_draft,
 )
+from app.sending import OutboxMessageNotApproved, send_message
 from app.state import resolve_now, to_iso
 
 router = APIRouter(prefix="/outbox", tags=["outbox"])
@@ -76,6 +77,25 @@ def approve(message_id: str, body: Optional[ApproveRequest] = None):
     except OutboxMessageNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except OutboxMessageNotDraft as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    finally:
+        conn.close()
+
+    return row
+
+
+@router.post("/{message_id}/send")
+def send(message_id: str):
+    """Send an approved message: claims it atomically (so a double click
+    or a race sends it once), re-checks it's still eligible, and either
+    sends it (recording a message_sent event + a sent.jsonl line) or
+    blocks it with why. Only a message in 'approved' status can be sent."""
+    conn = get_connection()
+    try:
+        row = send_message(conn, message_id, datetime.now(timezone.utc))
+    except OutboxMessageNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except OutboxMessageNotApproved as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     finally:
         conn.close()

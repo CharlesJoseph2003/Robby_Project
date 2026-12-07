@@ -40,7 +40,9 @@ CREATE TABLE IF NOT EXISTS outbox (
     follow_up_number INTEGER,
     message_text TEXT,
     status TEXT NOT NULL DEFAULT 'draft'
-        CHECK (status IN ('draft', 'approved', 'stopped', 'cancelled', 'sent', 'blocked')),
+        CHECK (status IN (
+            'draft', 'approved', 'sending', 'stopped', 'cancelled', 'sent', 'blocked'
+        )),
     status_note TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
